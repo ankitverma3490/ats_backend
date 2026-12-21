@@ -1,0 +1,414 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Workspace {
+  id                   String   @id
+  name                 String
+  displayLabel         String
+  shortName            String
+  type                 String
+  description          String   @default("")
+  ownerOrganization    String   @default("Ashoka Group HR")
+  externalLoginEnabled Boolean  @default(false)
+  accentColor          String   @default("#236B57")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model User {
+  id                 String    @id
+  firstName          String
+  lastName           String    @default("")
+  fullName           String
+  initials           String
+  email              String    @unique
+  passwordHash       String
+  phone              String    @default("")
+  role               String
+  roleLabel          String
+  designation        String    @default("")
+  department         String    @default("Human Resources")
+  employeeType       String    @default("Ashoka Group Employee")
+  assignedProject    String    @default("ATS")
+  workspaceIds       String[]
+  defaultWorkspaceId String
+  defaultRoute       String    @default("/ats/dashboard")
+  atsPermissions     Json?
+  modulePermissions  Json?
+  status             String    @default("Active")
+  avatarBg           String    @default("#236B57")
+  resetToken         String?
+  resetTokenExpiry   DateTime?
+  createdAt          DateTime  @default(now())
+  lastLoginAt        DateTime?
+  updatedAt          DateTime  @updatedAt
+}
+
+model Invitation {
+  id           String   @id @default(cuid())
+  token        String   @unique
+  email        String
+  fullName     String
+  invitedBy    String
+  role         String
+  roleLabel    String
+  workspaceIds String[]
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  createdAt    DateTime @default(now())
+}
+
+model Project {
+  id          String   @id
+  name        String
+  description String   @default("")
+  url         String   @default("")
+  logoUrl     String   @default("")
+  logoText    String   @default("AG")
+  logoBg      String   @default("#172B40")
+  status      String   @default("Active")
+  updatedAt   DateTime @default(now()) @updatedAt
+  updatedBy   String   @default("Super Admin")
+}
+
+model SoftwareModule {
+  id              String   @id
+  key             String   @unique
+  name            String
+  description     String   @default("")
+  url             String   @default("")
+  isInternalRoute Boolean  @default(false)
+  icon            String   @default("Layers")
+  status          String   @default("Active")
+  category        String   @default("Operations")
+  updatedAt       DateTime @default(now()) @updatedAt
+  updatedBy       String   @default("Super Admin")
+}
+
+model MasterActivity {
+  id          String   @id
+  action      String
+  category    String
+  description String
+  actorName   String
+  actorRole   String
+  targetName  String
+  timestamp   DateTime @default(now())
+}
+
+model Brand {
+  id            String   @id
+  name          String
+  code          String
+  category      String
+  workspaceIds  String[]
+  badgeBg       String   @default("#E2F3EA")
+  badgeText     String   @default("#236B57")
+  accentColor   String   @default("#236B57")
+  headquarters  String   @default("")
+  websiteDomain String   @default("")
+  tagline       String   @default("")
+  isActive      Boolean  @default(true)
+  updatedAt     DateTime @updatedAt
+}
+
+model Requisition {
+  id                String   @id
+  requisitionCode   String   @unique
+  workspaceId       String
+  jobTitle          String
+  brandId           String
+  clientName        String   @default("")
+  department        String
+  vacancies         Int      @default(1)
+  jobLocation       String
+  reportingLocation String
+  employmentType    String
+  salaryRange       String   @default("")
+  experience        String   @default("")
+  jobDescription    String   @default("")
+  hiringReason      String   @default("")
+  priority          String   @default("Medium")
+  status            String   @default("Draft")
+  requestedBy       String   @default("HR Team")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([workspaceId])
+}
+
+model Job {
+  id                  String   @id
+  requisitionCode     String   @unique
+  workspaceId         String
+  brandId             String
+  clientName          String   @default("")
+  title               String
+  department          String
+  location            String
+  jobLocation         String
+  reportingLocation   String
+  employmentType      String
+  openings            Int      @default(1)
+  vacancies           Int      @default(1)
+  filledCount         Int      @default(0)
+  experienceRange     String   @default("")
+  salaryRange         String   @default("")
+  description         String   @default("")
+  responsibilities    String[]
+  requiredSkills      String[]
+  status              String   @default("Draft")
+  publishedWebsites   String[]
+  isAllIndia          Boolean  @default(false)
+  relocationAvailable Boolean  @default(false)
+  customFormId        String?
+  customQuizId        String?
+  hiringManagerId     String   @default("")
+  recruiterId         String   @default("")
+  postedAt            DateTime @default(now())
+  closingDate         DateTime @default(now())
+  applicationDeadline String   @default("")
+  updatedAt           DateTime @updatedAt
+
+  applications Application[]
+
+  @@index([workspaceId])
+  @@index([brandId])
+}
+
+model Candidate {
+  id                   String   @id
+  workspaceId          String
+  firstName            String
+  lastName             String   @default("")
+  fullName             String
+  initials             String
+  email                String
+  phone                String   @default("")
+  currentLocation      String   @default("")
+  totalExperienceYears Float    @default(0)
+  currentTitle         String   @default("")
+  currentCompany       String   @default("")
+  skills               String[]
+  education            String   @default("")
+  source               String   @default("Career Portal")
+  resumeFileName       String   @default("")
+  resumeFileUrl        String   @default("")
+  resumeUpdatedAt      DateTime @default(now())
+  resumeSummary        String   @default("")
+  hrNotes              Json     @default("[]")
+  tags                 String[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  applications Application[]
+
+  @@index([workspaceId])
+  @@index([email])
+}
+
+model Application {
+  id                    String    @id
+  applicationCode       String    @unique
+  workspaceId           String
+  candidateId           String
+  jobId                 String
+  brandId               String
+  sourceWebsiteBrandId  String    @default("")
+  sourceWebsiteName     String    @default("")
+  stage                 String    @default("Applied")
+  status                String    @default("Applied")
+  appliedAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  assignedRecruiterId   String    @default("")
+  screeningScore        Float?
+  interviewDate         DateTime?
+  interviewDetails      Json?
+  assignedAssessmentIds String[]
+  notes                 String    @default("")
+  timeline              Json      @default("[]")
+
+  candidate   Candidate              @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  job         Job                    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  interviews  Interview[]
+  selection   Selection?
+  offers      Offer[]
+  onboarding  Onboarding?
+  submissions AssessmentSubmission[]
+
+  @@index([workspaceId])
+  @@index([candidateId])
+  @@index([jobId])
+}
+
+model AtsActivity {
+  id          String   @id
+  workspaceId String
+  title       String
+  meta        String
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId])
+}
+
+model Assessment {
+  id                     String   @id
+  kind                   String
+  title                  String
+  description            String   @default("")
+  workspaceId            String
+  attachedJobIds         String[]
+  timeLimitMinutes       Int?
+  negativeMarkingEnabled Boolean  @default(false)
+  negativeMarksPerWrong  Float    @default(0)
+  questions              Json     @default("[]")
+  updatedAt              DateTime @default(now()) @updatedAt
+
+  @@index([workspaceId])
+}
+
+model AssessmentSubmission {
+  id                     String   @id
+  applicationId          String
+  candidateId            String
+  jobId                  String
+  workspaceId            String
+  assessmentId           String
+  assessmentTitle        String
+  kind                   String
+  answers                Json     @default("{}")
+  autoScore              Float?
+  maxScore               Float?
+  scoreDisplay           String   @default("")
+  manualEvaluationStatus String   @default("Pending Review")
+  manualNotes            String   @default("")
+  submittedAt            DateTime @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([applicationId])
+}
+
+model Interview {
+  id                    String   @id
+  applicationId         String
+  candidateId           String
+  jobId                 String
+  workspaceId           String
+  round                 String
+  interviewer           String
+  date                  String
+  time                  String
+  meetingLinkOrLocation String   @default("")
+  status                String   @default("Scheduled")
+  feedback              Json?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([applicationId])
+}
+
+model Selection {
+  id            String   @id
+  applicationId String   @unique
+  workspaceId   String
+  decision      String
+  decisionNotes String   @default("")
+  decidedBy     String
+  decidedAt     DateTime @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model Offer {
+  id               String   @id
+  offerCode        String   @unique
+  applicationId    String
+  candidateId      String
+  jobId            String
+  workspaceId      String
+  designation      String
+  department       String
+  salary           String
+  joiningDate      String
+  reportingManager String
+  status           String   @default("Generated")
+  offerFileName    String   @default("")
+  offerFileSize    String   @default("")
+  offerFileType    String   @default("")
+  offerFileUrl     String   @default("")
+  offerLetterText  String   @default("")
+  history          Json     @default("[]")
+  updatedAt        DateTime @default(now()) @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([applicationId])
+}
+
+model Onboarding {
+  id            String   @id
+  applicationId String   @unique
+  candidateId   String
+  jobId         String
+  offerId       String   @default("")
+  workspaceId   String
+  joiningDate   String
+  checklist     Json     @default("[]")
+  updatedAt     DateTime @default(now()) @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model NotificationLog {
+  id             String   @id
+  workspaceId    String
+  applicationId  String   @default("")
+  candidateId    String   @default("")
+  jobId          String   @default("")
+  eventType      String
+  channel        String
+  deliveryStatus String   @default("Sent")
+  messagePreview String   @default("")
+  unread         Boolean  @default(true)
+  sentAt         DateTime @default(now())
+
+  @@index([workspaceId])
+}
+
+model NotificationTemplate {
+  id        String   @id
+  eventType String
+  channel   String
+  subject   String
+  body      String
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model AtsSettings {
+  id                 String   @id @default("default")
+  company            Json
+  notificationNumber Json
+  departments        String[]
+  jobCategories      String[]
+  locations          String[]
+  reportingLocations String[]
+  employmentTypes    String[]
+  updatedAt          DateTime @updatedAt
+}
