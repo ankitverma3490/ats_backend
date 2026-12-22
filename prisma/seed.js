@@ -2659,6 +2659,45 @@ async function seed() {
     },
   });
 
+  // Seed default dynamic interviewers
+  const defaultInterviewers = [
+    {
+      id: 'intv-krishna',
+      name: 'Krishna Rajput',
+      email: 'krishna.rajput@ashokagroup.com',
+      phone: '+91 98201 44121',
+      designation: 'Senior Operations Lead',
+      department: 'Store Operations',
+      isActive: true,
+    },
+    {
+      id: 'intv-ananya',
+      name: 'Ananya Mehta',
+      email: 'ananya.mehta@ashokagroup.com',
+      phone: '+91 98201 44122',
+      designation: 'HR Business Partner',
+      department: 'Human Resources',
+      isActive: true,
+    },
+    {
+      id: 'intv-rohan',
+      name: 'Rohan Deshmukh',
+      email: 'rohan.deshmukh@ashokagroup.com',
+      phone: '+91 98201 44123',
+      designation: 'Regional Academic Manager',
+      department: 'Academics',
+      isActive: true,
+    },
+  ];
+
+  for (const intv of defaultInterviewers) {
+    await prisma.interviewer.upsert({
+      where: { id: intv.id },
+      update: intv,
+      create: intv,
+    });
+  }
+
   console.log('Seed complete! Demo logins (password: Ashoka@123):');
   console.log('  - Super Admin: vikram.joshi@ashokagroup.com');
   console.log('  - HR Manager:  rahul.sharma@ashokagroup.com');

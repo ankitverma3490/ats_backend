@@ -186,6 +186,7 @@ atsRouter.get(
       notificationLogs,
       notificationTemplates,
       settingsRow,
+      interviewers,
     ] = await Promise.all([
       prisma.brand.findMany({ orderBy: { id: 'asc' } }),
       prisma.requisition.findMany({ orderBy: { createdAt: 'desc' } }),
@@ -202,6 +203,7 @@ atsRouter.get(
       prisma.notificationLog.findMany({ orderBy: { sentAt: 'desc' }, take: 200 }),
       prisma.notificationTemplate.findMany({ orderBy: { id: 'asc' } }),
       prisma.atsSettings.findUnique({ where: { id: 'default' } }),
+      prisma.interviewer.findMany({ orderBy: { name: 'asc' } }),
     ]);
 
     res.json({
@@ -220,6 +222,7 @@ atsRouter.get(
       notificationLogs,
       notificationTemplates,
       atsSettings: settingsRow || null,
+      interviewers,
     });
   }),
 );
@@ -995,6 +998,101 @@ atsRouter.patch(
   }),
 );
 
+// Interviewers (Dynamic Master List)
+atsRouter.get(
+  '/interviewers',
+  asyncHandler(async (_req, res) => {
+    const interviewers = await prisma.interviewer.findMany({
+      orderBy: { name: 'asc' },
+    });
+    res.json({ interviewers });
+  }),
+);
+
+atsRouter.post(
+  '/interviewers',
+  asyncHandler(async (req, res) => {
+    const payload = req.body || {};
+    const name = String(payload.name || '').trim();
+    const email = String(payload.email || '').trim().toLowerCase();
+
+    if (!name || !email) {
+      return res.status(400).json({ error: 'Interviewer name and email are required.' });
+    }
+
+    const existing = await prisma.interviewer.findUnique({ where: { email } });
+    if (existing) {
+      return res.status(409).json({ error: 'An interviewer with this email already exists.' });
+    }
+
+    const interviewer = await prisma.interviewer.create({
+      data: {
+        id: `intv-${Date.now()}`,
+        name,
+        email,
+        phone: String(payload.phone || '').trim(),
+        designation: String(payload.designation || '').trim(),
+        department: String(payload.department || '').trim(),
+        isActive: payload.isActive !== undefined ? Boolean(payload.isActive) : true,
+      },
+    });
+
+    res.status(201).json({ interviewer });
+  }),
+);
+
+atsRouter.patch(
+  '/interviewers/:id',
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.interviewer.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Interviewer not found.' });
+
+    const payload = req.body || {};
+    const nextEmail = payload.email
+      ? String(payload.email).trim().toLowerCase()
+      : existing.email;
+
+    if (nextEmail !== existing.email) {
+      const duplicate = await prisma.interviewer.findUnique({ where: { email: nextEmail } });
+      if (duplicate) {
+        return res.status(409).json({ error: 'Another interviewer already uses this email.' });
+      }
+    }
+
+    const interviewer = await prisma.interviewer.update({
+      where: { id: existing.id },
+      data: {
+        name: payload.name !== undefined ? String(payload.name).trim() : existing.name,
+        email: nextEmail,
+        phone: payload.phone !== undefined ? String(payload.phone).trim() : existing.phone,
+        designation:
+          payload.designation !== undefined
+            ? String(payload.designation).trim()
+            : existing.designation,
+        department:
+          payload.department !== undefined
+            ? String(payload.department).trim()
+            : existing.department,
+        isActive:
+          payload.isActive !== undefined ? Boolean(payload.isActive) : existing.isActive,
+      },
+    });
+
+    res.json({ interviewer });
+  }),
+);
+
+atsRouter.delete(
+  '/interviewers/:id',
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.interviewer.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Interviewer not found.' });
+
+    await prisma.interviewer.delete({ where: { id: existing.id } });
+    res.json({ success: true, id: existing.id });
+  }),
+);
+
 // Interviews
 atsRouter.post(
   '/interviews',
@@ -1003,6 +1101,21 @@ atsRouter.post(
     const app = await prisma.application.findUnique({ where: { id: payload.applicationId } });
     if (!app) return res.status(404).json({ error: 'Application not found.' });
 
+    let resolvedInterviewerId = payload.interviewerId || null;
+    let resolvedInterviewerName = String(payload.interviewer || '').trim();
+    let resolvedInterviewerEmail = String(payload.interviewerEmail || '').trim().toLowerCase();
+
+    if (resolvedInterviewerId) {
+      const selectedInterviewer = await prisma.interviewer.findUnique({
+        where: { id: resolvedInterviewerId },
+      });
+      if (selectedInterviewer) {
+        resolvedInterviewerName = selectedInterviewer.name;
+        resolvedInterviewerEmail = selectedInterviewer.email;
+      }
+    }
+
+    const meetingLink = String(payload.meetingLinkOrLocation || '').trim();
     const existingCount = await prisma.interview.count({ where: { applicationId: app.id } });
 
     const interview = await prisma.interview.create({
@@ -1013,10 +1126,12 @@ atsRouter.post(
         jobId: app.jobId,
         workspaceId: app.workspaceId,
         round: payload.round,
-        interviewer: String(payload.interviewer || '').trim(),
+        interviewerId: resolvedInterviewerId,
+        interviewer: resolvedInterviewerName,
+        interviewerEmail: resolvedInterviewerEmail,
         date: payload.date,
         time: String(payload.time || '').trim(),
-        meetingLinkOrLocation: String(payload.meetingLinkOrLocation || '').trim(),
+        meetingLinkOrLocation: meetingLink,
         status: 'Scheduled',
       },
     });
@@ -1024,8 +1139,9 @@ atsRouter.post(
     const interviewDetails = {
       date: payload.date,
       time: String(payload.time || '').trim(),
-      panel: String(payload.interviewer || '').trim(),
-      notes: `${payload.round} — ${String(payload.meetingLinkOrLocation || '').trim()}`,
+      panel: resolvedInterviewerName,
+      interviewerEmail: resolvedInterviewerEmail,
+      notes: `${payload.round} — ${meetingLink}`,
     };
 
     await prisma.application.update({
@@ -1041,17 +1157,34 @@ atsRouter.post(
     const stageResult = await applyStageChange({
       applicationId: app.id,
       newStage: targetStage,
-      noteText: `${payload.round} scheduled with ${String(payload.interviewer || '').trim()} on ${payload.date}`,
+      noteText: `${payload.round} scheduled with ${resolvedInterviewerName} on ${payload.date}`,
       actorName: req.user.fullName,
     });
 
-    let rescheduleNotification = null;
+    const [cand, job] = await Promise.all([
+      prisma.candidate.findUnique({ where: { id: app.candidateId } }),
+      prisma.job.findUnique({ where: { id: app.jobId } }),
+    ]);
+
+    const notificationsToReturn = [stageResult?.notification].filter(Boolean);
+
+    // Send / log email notification to the interviewer with meeting link
+    if (resolvedInterviewerEmail) {
+      const interviewerNotification = await createNotificationLog({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        candidateId: app.candidateId,
+        jobId: app.jobId,
+        eventType: 'Interview Invite (Interviewer)',
+        channel: 'Email',
+        deliveryStatus: 'Sent',
+        messagePreview: `To: ${resolvedInterviewerName} <${resolvedInterviewerEmail}> — ${payload.round} with ${cand?.fullName || 'Candidate'} (${job?.title || 'Role'}) on ${payload.date} at ${payload.time}. Link/Location: ${meetingLink}`,
+      });
+      notificationsToReturn.push(interviewerNotification);
+    }
+
     if (existingCount > 0) {
-      const [cand, job] = await Promise.all([
-        prisma.candidate.findUnique({ where: { id: app.candidateId } }),
-        prisma.job.findUnique({ where: { id: app.jobId } }),
-      ]);
-      rescheduleNotification = await createNotificationLog({
+      const rescheduleNotification = await createNotificationLog({
         workspaceId: app.workspaceId,
         applicationId: app.id,
         candidateId: app.candidateId,
@@ -1059,15 +1192,16 @@ atsRouter.post(
         eventType: 'Interview Rescheduled',
         channel: 'Email',
         deliveryStatus: 'Sent',
-        messagePreview: `${payload.round} scheduled for ${cand?.fullName || 'Candidate'} (${job?.title || 'Role'}) on ${payload.date} at ${payload.time}.`,
+        messagePreview: `${payload.round} scheduled for ${cand?.fullName || 'Candidate'} (${job?.title || 'Role'}) on ${payload.date} at ${payload.time}. Link/Location: ${meetingLink}`,
       });
+      notificationsToReturn.push(rescheduleNotification);
     }
 
     res.status(201).json({
       interview,
       application: stageResult?.application,
       activities: stageResult?.activity ? [stageResult.activity] : [],
-      notifications: [stageResult?.notification, rescheduleNotification].filter(Boolean),
+      notifications: notificationsToReturn,
     });
   }),
 );

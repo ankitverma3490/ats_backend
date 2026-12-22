@@ -296,6 +296,18 @@ model AssessmentSubmission {
   @@index([applicationId])
 }
 
+model Interviewer {
+  id          String   @id
+  name        String
+  email       String   @unique
+  phone       String   @default("")
+  designation String   @default("")
+  department  String   @default("")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 model Interview {
   id                    String   @id
   applicationId         String
@@ -303,7 +315,9 @@ model Interview {
   jobId                 String
   workspaceId           String
   round                 String
+  interviewerId         String?
   interviewer           String
+  interviewerEmail      String   @default("")
   date                  String
   time                  String
   meetingLinkOrLocation String   @default("")
