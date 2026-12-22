@@ -7,16 +7,29 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { atsRouter } from './routes/ats.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { masterRouter } from './routes/master.routes.js';
+import { publicRouter } from './routes/public.routes.js';
 import { uploadsRouter } from './routes/uploads.routes.js';
 import { workspacesRouter } from './routes/workspaces.routes.js';
 
 export function createApp() {
   const app = express();
 
-  const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  const allowedOrigins = (
+    process.env.CLIENT_URL || 'http://localhost:5173,http://localhost:3000'
+  )
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+
+  for (const extraOrigin of [
+    'http://localhost:3000',
+    'https://www.teamaxcafe.in',
+    'https://teamaxcafe.in',
+  ]) {
+    if (!allowedOrigins.includes(extraOrigin)) {
+      allowedOrigins.push(extraOrigin);
+    }
+  }
 
   app.use(
     cors({
@@ -62,6 +75,7 @@ export function createApp() {
     }
   });
 
+  app.use('/api/public/careers', publicRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api/master', masterRouter);
