@@ -154,7 +154,8 @@ masterRouter.post(
     const existing = await prisma.project.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: 'Project not found.' });
 
-    const nextStatus = existing.status === 'Active' ? 'Inactive' : 'Active';
+    const nextStatus =
+      String(existing.status || '').toUpperCase() === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     const project = await prisma.project.update({
       where: { id: existing.id },
       data: { status: nextStatus, updatedAt: new Date(), updatedBy: req.user.fullName },
@@ -450,7 +451,8 @@ masterRouter.post(
     const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: 'Employee not found.' });
 
-    const nextStatus = existing.status === 'Active' ? 'Inactive' : 'Active';
+    const nextStatus =
+      String(existing.status || '').toUpperCase() === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     const updated = await prisma.user.update({
       where: { id: existing.id },
       data: { status: nextStatus },
