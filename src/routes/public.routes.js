@@ -6,6 +6,7 @@ import {
 } from '../config/cloudinary.js';
 import { prisma } from '../config/prisma.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { sendApplicationReceivedEmail } from '../utils/mailer.js';
 
 export const publicRouter = Router();
 
@@ -261,6 +262,7 @@ publicRouter.post(
           firstName,
           lastName,
           initials,
+          email: rawEmail || candidate.email,
           phone: mobileNumber,
           resumeFileName: resumeFileName || candidate.resumeFileName,
           resumeFileUrl: resumeFileUrl || candidate.resumeFileUrl,
@@ -405,6 +407,14 @@ publicRouter.post(
       }
     }
 
+    const mailResult = await sendApplicationReceivedEmail({
+      candidateName: fullName,
+      candidateEmail: email,
+      jobTitle: job.title,
+      brandName: brand?.name || body.brand || 'TeaMax Cafe',
+      applicationCode: appCode,
+    });
+
     await Promise.all([
       prisma.atsActivity.create({
         data: {
@@ -424,8 +434,8 @@ publicRouter.post(
           jobId: job.id,
           eventType: 'Application Received',
           channel: 'Email',
-          deliveryStatus: 'Sent',
-          messagePreview: `New application ${appCode} from ${fullName} (${mobileNumber}) for ${job.title} via ${source}.`,
+          deliveryStatus: mailResult.sent || mailResult.skipped ? 'Sent' : 'Failed',
+          messagePreview: `New application ${appCode} from ${fullName} (${email} / ${mobileNumber}) for ${job.title} via ${source}.`,
           unread: true,
           sentAt: new Date(),
         },

@@ -8,6 +8,11 @@ import {
   isGroqConfigured,
 } from '../utils/groq.js';
 import {
+  sendEmail,
+  sendInterviewInviteToCandidate,
+  sendInterviewInviteToInterviewer,
+} from '../utils/mailer.js';
+import {
   DEFAULT_ONBOARDING_ITEMS,
   mapStageToDashboardStatus,
   mapStageToNotificationEvent,
@@ -1173,8 +1178,47 @@ atsRouter.post(
 
     const notificationsToReturn = [stageResult?.notification].filter(Boolean);
 
-    // Send / log email notification to the interviewer with meeting link
+    // Send actual email invite with meeting link to Candidate
+    if (cand?.email) {
+      const candMailResult = await sendInterviewInviteToCandidate({
+        candidateName: cand.fullName || 'Candidate',
+        candidateEmail: cand.email,
+        jobTitle: job?.title || 'Role',
+        round: payload.round,
+        interviewerName: resolvedInterviewerName,
+        date: payload.date,
+        time: String(payload.time || '').trim(),
+        meetingLinkOrLocation: meetingLink,
+      });
+
+      const candidateInviteLog = await createNotificationLog({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        candidateId: app.candidateId,
+        jobId: app.jobId,
+        eventType: existingCount > 0 ? 'Interview Rescheduled' : 'Interview Invite (Candidate)',
+        channel: 'Email',
+        deliveryStatus: candMailResult.sent ? 'Sent' : candMailResult.skipped ? 'Pending' : 'Failed',
+        messagePreview: `To: ${cand.fullName || 'Candidate'} <${cand.email}> — ${payload.round} (${job?.title || 'Role'}) on ${payload.date} at ${payload.time}. Link/Location: ${meetingLink}`,
+      });
+      notificationsToReturn.push(candidateInviteLog);
+    }
+
+    // Send actual email invite with meeting link to Interviewer
     if (resolvedInterviewerEmail) {
+      const intvMailResult = await sendInterviewInviteToInterviewer({
+        interviewerName: resolvedInterviewerName,
+        interviewerEmail: resolvedInterviewerEmail,
+        candidateName: cand?.fullName || 'Candidate',
+        candidateEmail: cand?.email || '',
+        candidatePhone: cand?.phone || '',
+        jobTitle: job?.title || 'Role',
+        round: payload.round,
+        date: payload.date,
+        time: String(payload.time || '').trim(),
+        meetingLinkOrLocation: meetingLink,
+      });
+
       const interviewerNotification = await createNotificationLog({
         workspaceId: app.workspaceId,
         applicationId: app.id,
@@ -1182,24 +1226,10 @@ atsRouter.post(
         jobId: app.jobId,
         eventType: 'Interview Invite (Interviewer)',
         channel: 'Email',
-        deliveryStatus: 'Sent',
+        deliveryStatus: intvMailResult.sent ? 'Sent' : intvMailResult.skipped ? 'Pending' : 'Failed',
         messagePreview: `To: ${resolvedInterviewerName} <${resolvedInterviewerEmail}> — ${payload.round} with ${cand?.fullName || 'Candidate'} (${job?.title || 'Role'}) on ${payload.date} at ${payload.time}. Link/Location: ${meetingLink}`,
       });
       notificationsToReturn.push(interviewerNotification);
-    }
-
-    if (existingCount > 0) {
-      const rescheduleNotification = await createNotificationLog({
-        workspaceId: app.workspaceId,
-        applicationId: app.id,
-        candidateId: app.candidateId,
-        jobId: app.jobId,
-        eventType: 'Interview Rescheduled',
-        channel: 'Email',
-        deliveryStatus: 'Sent',
-        messagePreview: `${payload.round} scheduled for ${cand?.fullName || 'Candidate'} (${job?.title || 'Role'}) on ${payload.date} at ${payload.time}. Link/Location: ${meetingLink}`,
-      });
-      notificationsToReturn.push(rescheduleNotification);
     }
 
     res.status(201).json({
@@ -1595,8 +1625,22 @@ atsRouter.post(
   '/notifications/send',
   asyncHandler(async (req, res) => {
     const { applicationId, eventType, channel, messagePreview } = req.body || {};
-    const app = await prisma.application.findUnique({ where: { id: applicationId } });
+    const app = await prisma.application.findUnique({
+      where: { id: applicationId },
+      include: { candidate: true, job: true },
+    });
     if (!app) return res.status(404).json({ error: 'Application not found.' });
+
+    let deliveryStatus = 'Sent';
+    if (String(channel || '').toLowerCase() === 'email' && app.candidate?.email) {
+      const mailResult = await sendEmail({
+        to: app.candidate.email,
+        subject: `${eventType || 'Recruitment Update'} — ${app.job?.title || 'Ashoka Group'}`,
+        text: messagePreview || `Update regarding your application for ${app.job?.title || 'Ashoka Group'}.`,
+        html: `<p>${String(messagePreview || '').replace(/\n/g, '<br/>')}</p>`,
+      });
+      deliveryStatus = mailResult.sent ? 'Sent' : mailResult.skipped ? 'Pending' : 'Failed';
+    }
 
     const notification = await createNotificationLog({
       workspaceId: app.workspaceId,
@@ -1605,7 +1649,7 @@ atsRouter.post(
       jobId: app.jobId,
       eventType,
       channel,
-      deliveryStatus: 'Sent',
+      deliveryStatus,
       messagePreview,
     });
 
