@@ -3,6 +3,11 @@ import { prisma } from '../config/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import {
+  analyzeCandidateWithGroq,
+  callGroqChat,
+  isGroqConfigured,
+} from '../utils/groq.js';
+import {
   DEFAULT_ONBOARDING_ITEMS,
   mapStageToDashboardStatus,
   mapStageToNotificationEvent,
@@ -1711,5 +1716,110 @@ atsRouter.patch(
     });
 
     res.json({ brand });
+  }),
+);
+
+// Groq AI Screening & Assistant Endpoints
+atsRouter.post(
+  '/ai/screen/:applicationId',
+  asyncHandler(async (req, res) => {
+    if (!isGroqConfigured()) {
+      return res.status(503).json({
+        error: 'Groq AI is not configured. Add GROQ_API_KEY to backend .env.',
+      });
+    }
+
+    const app = await prisma.application.findUnique({
+      where: { id: req.params.applicationId },
+      include: { candidate: true, job: true },
+    });
+    if (!app || !app.candidate || !app.job) {
+      return res.status(404).json({ error: 'Application, candidate, or job not found.' });
+    }
+
+    const otherJobs = await prisma.job.findMany({
+      where: {
+        workspaceId: app.workspaceId,
+        status: 'Published',
+        id: { not: app.jobId },
+      },
+    });
+
+    const rawEval = await analyzeCandidateWithGroq({
+      candidate: app.candidate,
+      job: app.job,
+      otherJobs,
+    });
+
+    const jobById = new Map(otherJobs.map((j) => [j.id, j]));
+    const alternativeJobs = (rawEval.alternativeJobs || [])
+      .map((alt) => {
+        const matchedJob = jobById.get(alt.jobId);
+        if (!matchedJob) return null;
+        return {
+          job: matchedJob,
+          matchScore: Math.max(0, Math.min(100, Math.round(Number(alt.matchScore) || 0))),
+          reason: alt.reason || '',
+        };
+      })
+      .filter(Boolean)
+      .slice(0, 3);
+
+    const evaluation = {
+      ...rawEval,
+      alternativeJobs,
+    };
+
+    const updatedApp = await prisma.application.update({
+      where: { id: app.id },
+      data: {
+        screeningScore: evaluation.matchScore,
+      },
+    });
+
+    const activity = await appendAtsActivity(
+      app.workspaceId,
+      'Groq AI screening completed',
+      `${app.candidate.fullName} • ${app.job.title} (${evaluation.matchScore}% match)`,
+    );
+
+    res.json({
+      evaluation,
+      application: updatedApp,
+      activity,
+    });
+  }),
+);
+
+atsRouter.post(
+  '/ai/chat',
+  asyncHandler(async (req, res) => {
+    if (!isGroqConfigured()) {
+      return res.status(503).json({
+        error: 'Groq AI is not configured. Add GROQ_API_KEY to backend .env.',
+      });
+    }
+
+    const message = String(req.body?.message || '').trim();
+    const context = String(req.body?.context || '').trim();
+    if (!message) {
+      return res.status(400).json({ error: 'Message is required.' });
+    }
+
+    const reply = await callGroqChat({
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You are the Ashoka Group ATS HR Assistant powered by Groq AI. Help HR managers with hiring workflows, candidate screening, interview questions, job descriptions, and ATS operations. Be concise and practical.',
+        },
+        ...(context ? [{ role: 'system', content: `Workspace context: ${context}` }] : []),
+        { role: 'user', content: message },
+      ],
+      temperature: 0.4,
+      maxTokens: 700,
+    });
+
+    res.json({ reply, poweredBy: 'Groq AI' });
   }),
 );
