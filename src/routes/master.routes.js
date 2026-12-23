@@ -50,7 +50,15 @@ masterRouter.get(
   }),
 );
 
-// Projects
+// Projects (My Projects CRUD)
+masterRouter.get(
+  '/projects',
+  asyncHandler(async (_req, res) => {
+    const projects = await prisma.project.findMany({ orderBy: { updatedAt: 'desc' } });
+    res.json({ projects });
+  }),
+);
+
 masterRouter.post(
   '/projects',
   asyncHandler(async (req, res) => {
@@ -60,6 +68,11 @@ masterRouter.post(
       return res.status(400).json({ error: 'Project name is required.' });
     }
 
+    let cleanUrl = String(payload.url || '').trim();
+    if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+      cleanUrl = `https://${cleanUrl}`;
+    }
+
     const count = await prisma.project.count();
     const initials = getInitials(cleanName);
     const project = await prisma.project.create({
@@ -67,7 +80,7 @@ masterRouter.post(
         id: `proj-${Date.now()}`,
         name: cleanName,
         description: String(payload.description || '').trim(),
-        url: String(payload.url || '').trim(),
+        url: cleanUrl,
         logoUrl: String(payload.logoUrl || ''),
         logoText: String(payload.logoText || initials).trim().slice(0, 3).toUpperCase(),
         logoBg: payload.logoBg || AVATAR_COLORS[count % AVATAR_COLORS.length],
@@ -96,6 +109,14 @@ masterRouter.patch(
 
     const payload = req.body || {};
     const nextName = payload.name !== undefined ? String(payload.name).trim() : existing.name;
+    let nextUrl = existing.url;
+    if (payload.url !== undefined) {
+      nextUrl = String(payload.url || '').trim();
+      if (nextUrl && !/^https?:\/\//i.test(nextUrl)) {
+        nextUrl = `https://${nextUrl}`;
+      }
+    }
+
     const project = await prisma.project.update({
       where: { id: existing.id },
       data: {
@@ -104,7 +125,7 @@ masterRouter.patch(
           payload.description !== undefined
             ? String(payload.description).trim()
             : existing.description,
-        url: payload.url !== undefined ? String(payload.url).trim() : existing.url,
+        url: nextUrl,
         logoUrl: payload.logoUrl !== undefined ? String(payload.logoUrl) : existing.logoUrl,
         logoText:
           payload.logoText !== undefined
@@ -152,7 +173,6 @@ masterRouter.post(
 
 masterRouter.delete(
   '/projects/:id',
-  requireSuperAdmin,
   asyncHandler(async (req, res) => {
     const existing = await prisma.project.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: 'Project not found.' });
@@ -162,7 +182,7 @@ masterRouter.delete(
     const activity = await appendMasterActivity(req.user, {
       action: 'Project removed',
       category: 'Project',
-      description: `Deleted project "${existing.name}" (Super Admin exclusive action).`,
+      description: `Deleted project "${existing.name}" from My Projects.`,
       targetName: existing.name,
     });
 
