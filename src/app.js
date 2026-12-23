@@ -23,6 +23,7 @@ export function createApp() {
 
   for (const extraOrigin of [
     'http://localhost:3000',
+    'http://localhost:3001',
     'https://www.teamaxcafe.in',
     'https://teamaxcafe.in',
   ]) {
