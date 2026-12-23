@@ -26,6 +26,8 @@ export function createApp() {
     'http://localhost:3001',
     'https://www.teamaxcafe.in',
     'https://teamaxcafe.in',
+    'https://www.styluxe.in',
+    'https://styluxe.in',
   ]) {
     if (!allowedOrigins.includes(extraOrigin)) {
       allowedOrigins.push(extraOrigin);
