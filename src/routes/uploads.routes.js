@@ -75,6 +75,8 @@ uploadsRouter.get(
       'Content-Disposition',
       `${isDownload ? 'attachment' : 'inline'}; filename="${fileName}"`,
     );
+    res.removeHeader('X-Frame-Options');
+    res.setHeader('Content-Security-Policy', "frame-ancestors *");
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.send(buffer);
   }),
