@@ -12,6 +12,7 @@ import {
   sendInterviewInviteToCandidate,
   sendInterviewInviteToInterviewer,
 } from '../utils/mailer.js';
+import { extractResumeTextFromUrl } from '../utils/resumeParser.js';
 import {
   DEFAULT_ONBOARDING_ITEMS,
   mapStageToDashboardStatus,
@@ -102,18 +103,37 @@ async function applyStageChange({ applicationId, newStage, noteText = '', actorN
   let notification = null;
   const mappedEvent = mapStageToNotificationEvent(newStage);
   if (mappedEvent) {
+    const channel =
+      mappedEvent === 'Candidate Shortlisted' || mappedEvent === 'Onboarding Started'
+        ? 'WhatsApp'
+        : 'Email';
+    const preview = `${mappedEvent} update sent to ${cand?.fullName || 'Candidate'} for ${job?.title || 'Role'}.`;
+    let deliveryStatus = 'Sent';
+
+    // Dispatch actual email for non-interview email stage updates (interview invites are sent by POST /interviews)
+    if (
+      channel === 'Email' &&
+      mappedEvent !== 'Interview Scheduled' &&
+      cand?.email
+    ) {
+      const mailRes = await sendEmail({
+        to: cand.email,
+        subject: `${mappedEvent} — ${job?.title || 'Ashoka Group'}`,
+        text: `Hi ${cand.fullName || 'Candidate'},\n\n${stepNote || preview}\n\nRegards,\nAshoka Group HR Team`,
+        html: `<p>Hi <strong>${cand.fullName || 'Candidate'}</strong>,</p><p>${stepNote || preview}</p><p>Regards,<br/><strong>Ashoka Group HR Team</strong></p>`,
+      });
+      deliveryStatus = mailRes.sent ? 'Sent' : mailRes.skipped ? 'Pending' : 'Failed';
+    }
+
     notification = await createNotificationLog({
       workspaceId: updatedApp.workspaceId,
       applicationId: updatedApp.id,
       candidateId: updatedApp.candidateId,
       jobId: updatedApp.jobId,
       eventType: mappedEvent,
-      channel:
-        mappedEvent === 'Candidate Shortlisted' || mappedEvent === 'Onboarding Started'
-          ? 'WhatsApp'
-          : 'Email',
-      deliveryStatus: 'Sent',
-      messagePreview: `${mappedEvent} update sent to ${cand?.fullName || 'Candidate'} for ${job?.title || 'Role'}.`,
+      channel,
+      deliveryStatus,
+      messagePreview: preview,
     });
   }
 
@@ -569,6 +589,105 @@ atsRouter.post(
 );
 
 // Candidates
+atsRouter.post(
+  '/candidates',
+  asyncHandler(async (req, res) => {
+    const payload = req.body || {};
+    const fullName = String(payload.fullName || '').trim();
+    const email = String(payload.email || '').trim().toLowerCase();
+    const phone = String(payload.phone || '').trim();
+    const workspaceId = String(payload.workspaceId || 'ashoka-internal').trim();
+
+    if (!fullName || !email) {
+      return res.status(400).json({ error: 'Candidate full name and email are required.' });
+    }
+
+    const nameParts = fullName.split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || fullName;
+    const lastName = nameParts.slice(1).join(' ');
+    const initials =
+      nameParts
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase() || '')
+        .join('') || 'CN';
+
+    const skills = Array.isArray(payload.skills)
+      ? payload.skills.map((s) => String(s).trim()).filter(Boolean)
+      : String(payload.skills || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+    const source = String(payload.source || 'Manual Entry').trim();
+    const candidate = await prisma.candidate.create({
+      data: {
+        id: `cand-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        workspaceId,
+        firstName,
+        lastName,
+        fullName,
+        initials,
+        email,
+        phone,
+        currentLocation: String(payload.currentLocation || '').trim(),
+        totalExperienceYears: Number(payload.totalExperienceYears) || 0,
+        currentTitle: String(payload.currentTitle || '').trim(),
+        currentCompany: String(payload.currentCompany || '').trim(),
+        education: String(payload.education || '').trim(),
+        skills,
+        source,
+        resumeFileName: String(payload.resumeFileName || '').trim(),
+        resumeFileUrl: String(payload.resumeFileUrl || '').trim(),
+        resumeSummary: String(payload.resumeSummary || '').trim(),
+        resumeUpdatedAt: new Date(),
+        tags: [source].filter(Boolean),
+      },
+    });
+
+    let application = null;
+    if (payload.jobId) {
+      const job = await prisma.job.findUnique({ where: { id: String(payload.jobId) } });
+      if (job) {
+        const brand = await prisma.brand.findUnique({ where: { id: job.brandId } });
+        const nowIso = new Date().toISOString();
+        const appCode = `APP-${Date.now().toString().slice(-6)}`;
+        application = await prisma.application.create({
+          data: {
+            id: `app-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            applicationCode: appCode,
+            workspaceId: job.workspaceId,
+            candidateId: candidate.id,
+            jobId: job.id,
+            brandId: job.brandId,
+            sourceWebsiteBrandId: job.brandId,
+            sourceWebsiteName: brand?.name || source,
+            stage: 'Applied',
+            status: 'Applied',
+            assignedAssessmentIds: [job.customFormId, job.customQuizId].filter(Boolean),
+            notes: `Added manually by ${req.user?.fullName || 'HR'} (${source}).`,
+            timeline: [
+              {
+                label: 'Applied',
+                status: 'Current',
+                date: nowIso,
+                note: `Candidate added manually by ${req.user?.fullName || 'HR'} (${source}).`,
+              },
+            ],
+          },
+        });
+      }
+    }
+
+    const activity = await appendAtsActivity(
+      workspaceId,
+      'Candidate added manually',
+      `${candidate.fullName} (${candidate.email}) added by ${req.user?.fullName || 'HR'}`,
+    );
+
+    res.status(201).json({ candidate, application, activity });
+  }),
+);
+
 atsRouter.post(
   '/candidates/:id/notes',
   asyncHandler(async (req, res) => {
@@ -1511,6 +1630,24 @@ atsRouter.post(
   '/onboardings/ensure',
   asyncHandler(async (req, res) => {
     const { applicationId, offerId = '', joiningDate = '' } = req.body || {};
+    const existingOnboarding = await prisma.onboarding.findUnique({
+      where: { applicationId },
+    });
+
+    if (!existingOnboarding) {
+      const acceptedOffer = await prisma.offer.findFirst({
+        where: {
+          applicationId,
+          status: { equals: 'Accepted', mode: 'insensitive' },
+        },
+      });
+      if (!acceptedOffer) {
+        return res.status(400).json({
+          error: 'Onboarding can only be started after the candidate accepts their offer.',
+        });
+      }
+    }
+
     const result = await ensureOnboardingRecord(applicationId, { offerId, joiningDate });
     if (!result.onboarding) return res.status(404).json({ error: 'Application not found.' });
     res.json(result);
@@ -1660,10 +1797,37 @@ atsRouter.post(
 atsRouter.post(
   '/notifications/:id/retry',
   asyncHandler(async (req, res) => {
+    const existing = await prisma.notificationLog.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!existing) return res.status(404).json({ error: 'Notification not found.' });
+
+    let deliveryStatus = 'Sent';
+    if (String(existing.channel || '').toLowerCase() === 'email') {
+      const emailInPreview = existing.messagePreview?.match(/<([^>\s]+@[^>\s]+)>/)?.[1];
+      let targetEmail = emailInPreview || '';
+      if (!targetEmail && existing.candidateId) {
+        const cand = await prisma.candidate.findUnique({
+          where: { id: existing.candidateId },
+        });
+        targetEmail = cand?.email || '';
+      }
+
+      if (targetEmail) {
+        const mailRes = await sendEmail({
+          to: targetEmail,
+          subject: `${existing.eventType || 'Recruitment Update'} — Ashoka Group`,
+          text: existing.messagePreview || `Notification regarding ${existing.eventType}.`,
+          html: `<p>${String(existing.messagePreview || '').replace(/\n/g, '<br/>')}</p>`,
+        });
+        deliveryStatus = mailRes.sent ? 'Sent' : mailRes.skipped ? 'Pending' : 'Failed';
+      }
+    }
+
     const notification = await prisma.notificationLog.update({
       where: { id: req.params.id },
       data: {
-        deliveryStatus: 'Sent',
+        deliveryStatus,
         sentAt: new Date(),
       },
     });
@@ -1789,10 +1953,20 @@ atsRouter.post(
       },
     });
 
+    // Download & extract actual PDF/DOCX resume text from Cloudinary if available
+    let resumeText = '';
+    if (app.candidate.resumeFileUrl) {
+      resumeText = await extractResumeTextFromUrl(
+        app.candidate.resumeFileUrl,
+        app.candidate.resumeFileName,
+      );
+    }
+
     const rawEval = await analyzeCandidateWithGroq({
       candidate: app.candidate,
       job: app.job,
       otherJobs,
+      resumeText,
     });
 
     const jobById = new Map(otherJobs.map((j) => [j.id, j]));
@@ -1814,10 +1988,35 @@ atsRouter.post(
       alternativeJobs,
     };
 
+    // Enrich candidate profile with parsed resume fields if empty/incomplete
+    const parsedProfile = rawEval.parsedProfile || {};
+    let updatedCandidate = app.candidate;
+    if (resumeText && Object.keys(parsedProfile).length > 0) {
+      updatedCandidate = await prisma.candidate.update({
+        where: { id: app.candidate.id },
+        data: {
+          currentTitle: app.candidate.currentTitle || parsedProfile.currentTitle || '',
+          currentCompany: app.candidate.currentCompany || parsedProfile.currentCompany || '',
+          totalExperienceYears:
+            app.candidate.totalExperienceYears ||
+            parsedProfile.totalExperienceYears ||
+            0,
+          education: app.candidate.education || parsedProfile.education || '',
+          currentLocation: app.candidate.currentLocation || parsedProfile.currentLocation || '',
+          skills:
+            Array.isArray(app.candidate.skills) && app.candidate.skills.length > 0
+              ? app.candidate.skills
+              : parsedProfile.skills || [],
+          resumeSummary: app.candidate.resumeSummary || parsedProfile.resumeSummary || '',
+        },
+      });
+    }
+
     const updatedApp = await prisma.application.update({
       where: { id: app.id },
       data: {
         screeningScore: evaluation.matchScore,
+        screeningAnalysis: evaluation,
       },
     });
 
@@ -1830,10 +2029,70 @@ atsRouter.post(
     res.json({
       evaluation,
       application: updatedApp,
+      candidate: updatedCandidate,
       activity,
     });
   }),
 );
+
+const ATS_PLATFORM_KNOWLEDGE = `You are the official Ashoka Group ATS & Master App AI Assistant (powered by Groq AI).
+Answer user questions clearly, concisely, and step-by-step based on the exact Ashoka Group ATS platform workflows below. If a user asks a general HR/recruiting question (like writing a JD, interview questions, or screening tips), help them practically as well.
+
+PLATFORM KNOWLEDGE BASE (Ashoka Group ATS & Master App):
+1. Workspaces (Ashoka Internal vs External Franchise / Client):
+   - Use the "Switch Workspace" dropdown in the top header bar to switch between "Ashoka Internal" and "External Franchise / Client".
+   - Jobs, requisitions, candidates, interviews, offers, onboarding, notifications, and reports are strictly separated per workspace.
+
+2. Adding & Publishing a New Job:
+   - Go to Recruitment > Jobs & Hiring (Jobs tab).
+   - Option A: Click "Create Job" / "Add New Job", fill Job Title, Brand, Department, Location, Employment Type, Experience Range, Salary Range, Required Skills, Description, and optionally attach a Screening Form or MCQ Quiz. Save as Draft or click "Publish".
+   - Option B: Go to Manpower Requisitions tab -> Approve a requisition -> click "Create Job from Requisition".
+   - Once a job status is "Published", it automatically appears live on connected career websites (TeaMax Cafe /careers/ and Styluxe Salons /careers/).
+
+3. Candidates & Adding Candidates Manually:
+   - Candidates appear automatically when they apply on TeaMax Cafe or Styluxe Salons careers pages (name, email, phone, resume, screening answers, quiz).
+   - To add a candidate manually: Go to Recruitment > Candidates, click "Add Candidate", fill details, optionally upload a resume (PDF/DOC/DOCX) and link them to an open job, and click "Save Candidate".
+   - Click "Preview Resume" anywhere (Candidates, HR Screening, Hiring Pipeline) to view or download the actual uploaded resume.
+   - Duplicate candidates in a workspace are flagged automatically and can be merged via "Review Duplicates".
+
+4. HR Screening & Groq AI Analysis:
+   - Go to Recruitment > HR Screening (or Candidates Hub).
+   - Select a candidate application and click "Run Groq AI Analysis" to get a live match score, relevant/missing skills, role mismatch warning, alternative open jobs, AI summary, and 3 suggested interview questions.
+   - HR makes the final decision: Shortlist, Reject, or Move Application to an alternative job.
+
+5. Hiring Pipeline & Selection:
+   - Go to Recruitment > Hiring Pipeline.
+   - Move candidates across stages: Applied -> Shortlisted -> Scheduled for Interview -> Interviewed -> Second Round -> Offer Letter -> Acceptance -> Onboarding (or Rejected / On Hold).
+   - Open "View Details" on any card to update stage, preview resume, add notes, or view timeline.
+
+6. Forms & Assessments (Screening Forms & MCQ Quizzes):
+   - Go to Recruitment > Forms & Assessments.
+   - Create custom Screening Forms (Short Answer, Paragraph, Multiple Choice, Checkbox, Dropdown) or timed MCQ Quizzes (with marks & optional negative marking) and attach them to jobs. MCQ quizzes from career websites are auto-scored.
+
+7. Interviews & Dynamic Interviewer List:
+   - Go to Recruitment > Interviews.
+   - Click "Manage Interviewers" to add, edit, or remove interviewers (Name, Email, Designation, Department) once and reuse them anytime.
+   - Click "Schedule Interview", select the candidate application, round, interviewer from the dropdown, date, time, and meeting link/location. Both the candidate and the selected interviewer receive email invites with the meeting link.
+   - After the interview, click "Submit Feedback" to record Technical, Communication, Experience ratings (1-5) and recommendation.
+
+8. Offers & Onboarding:
+   - Go to Recruitment > Offers & Onboarding.
+   - Click "Upload Offer", select candidate, upload the offer letter PDF, set joining date/CTC, then mark as Sent -> Accepted (or Declined).
+   - Important: Onboarding can ONLY start after the candidate's offer status is marked "Accepted". Marking an offer Accepted automatically creates the Onboarding checklist (or use "Start Candidate Onboarding" for offer-accepted candidates).
+   - In Onboarding, upload pre-joining documents, approve/reject items, and add/remove custom checklist items.
+
+9. Notifications & Reports:
+   - Top-bar bell icon shows recent workspace notifications (click bell to refresh, click any item to jump to the candidate, or click "Mark read").
+   - Recruitment > Notifications lets you view Email/WhatsApp logs, send follow-up notifications, retry failed deliveries, and edit templates.
+   - Recruitment > Reports shows hiring funnel metrics and workspace analytics.
+
+10. Master App & My Projects (/master/dashboard, /master/projects, /ats/my-software):
+   - My Projects provides full CRUD (Add, Edit, Toggle Active/Inactive, Delete) for Ashoka Group websites/portals.
+   - Active projects appear in Master Dashboard and under HR's "My Software" (/ats/my-software) for one-click navigation ("Open Site").
+   - Users & Permissions (/master/users) manages employees, roles (Super Admin, HR Manager, HR Executive, Hiring Manager, Interviewer, Franchise Admin/Manager), workspace access, and module permissions.
+
+11. Account & Password Reset:
+   - Use "Forgot password?" on the Sign In page to email a 1-hour password reset link to your registered work email.`;
 
 atsRouter.post(
   '/ai/chat',
@@ -1846,21 +2105,23 @@ atsRouter.post(
 
     const message = String(req.body?.message || '').trim();
     const context = String(req.body?.context || '').trim();
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
     if (!message) {
       return res.status(400).json({ error: 'Message is required.' });
     }
 
+    const historyMessages = history
+      .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && h.content)
+      .map((h) => ({ role: h.role, content: String(h.content).slice(0, 800) }));
+
     const reply = await callGroqChat({
       messages: [
-        {
-          role: 'system',
-          content:
-            'You are the Ashoka Group ATS HR Assistant powered by Groq AI. Help HR managers with hiring workflows, candidate screening, interview questions, job descriptions, and ATS operations. Be concise and practical.',
-        },
-        ...(context ? [{ role: 'system', content: `Workspace context: ${context}` }] : []),
+        { role: 'system', content: ATS_PLATFORM_KNOWLEDGE },
+        ...(context ? [{ role: 'system', content: `Current user context: ${context}` }] : []),
+        ...historyMessages,
         { role: 'user', content: message },
       ],
-      temperature: 0.4,
+      temperature: 0.35,
       maxTokens: 700,
     });
 

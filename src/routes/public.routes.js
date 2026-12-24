@@ -6,7 +6,9 @@ import {
 } from '../config/cloudinary.js';
 import { prisma } from '../config/prisma.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { analyzeCandidateWithGroq, isGroqConfigured } from '../utils/groq.js';
 import { sendApplicationReceivedEmail } from '../utils/mailer.js';
+import { extractResumeTextFromBuffer } from '../utils/resumeParser.js';
 
 export const publicRouter = Router();
 
@@ -235,6 +237,56 @@ publicRouter.post(
       }
     }
 
+    // Extract actual resume text from uploaded PDF/DOCX buffer for AI parsing & screening
+    const extractedResumeText = req.file?.buffer
+      ? await extractResumeTextFromBuffer(req.file.buffer, req.file.originalname)
+      : '';
+
+    // Run Groq AI resume parsing & job match scoring automatically on apply
+    let aiEvaluation = null;
+    if (isGroqConfigured() && extractedResumeText) {
+      try {
+        const otherJobs = await prisma.job.findMany({
+          where: {
+            workspaceId: job.workspaceId,
+            status: 'Published',
+            id: { not: job.id },
+          },
+        });
+        const rawEval = await analyzeCandidateWithGroq({
+          candidate: {
+            fullName,
+            email: rawEmail,
+            phone: mobileNumber,
+            resumeFileName,
+            skills: [],
+          },
+          job,
+          otherJobs,
+          resumeText: extractedResumeText,
+        });
+        const jobById = new Map(otherJobs.map((j) => [j.id, j]));
+        aiEvaluation = {
+          ...rawEval,
+          alternativeJobs: (rawEval.alternativeJobs || [])
+            .map((alt) => {
+              const matchedJob = jobById.get(alt.jobId);
+              if (!matchedJob) return null;
+              return {
+                job: matchedJob,
+                matchScore: Math.max(0, Math.min(100, Math.round(Number(alt.matchScore) || 0))),
+                reason: alt.reason || '',
+              };
+            })
+            .filter(Boolean)
+            .slice(0, 3),
+        };
+      } catch (err) {
+        console.error('Auto Groq resume screening on apply failed:', err.message);
+      }
+    }
+
+    const parsedProfile = aiEvaluation?.parsedProfile || {};
     const nameParts = fullName.split(/\s+/).filter(Boolean);
     const firstName = nameParts[0] || fullName;
     const lastName = nameParts.slice(1).join(' ');
@@ -264,6 +316,20 @@ publicRouter.post(
           initials,
           email: rawEmail || candidate.email,
           phone: mobileNumber,
+          currentLocation: parsedProfile.currentLocation || candidate.currentLocation,
+          totalExperienceYears:
+            parsedProfile.totalExperienceYears !== null &&
+            parsedProfile.totalExperienceYears !== undefined
+              ? parsedProfile.totalExperienceYears
+              : candidate.totalExperienceYears,
+          currentTitle: parsedProfile.currentTitle || candidate.currentTitle,
+          currentCompany: parsedProfile.currentCompany || candidate.currentCompany,
+          education: parsedProfile.education || candidate.education,
+          skills:
+            parsedProfile.skills && parsedProfile.skills.length > 0
+              ? parsedProfile.skills
+              : candidate.skills,
+          resumeSummary: parsedProfile.resumeSummary || candidate.resumeSummary,
           resumeFileName: resumeFileName || candidate.resumeFileName,
           resumeFileUrl: resumeFileUrl || candidate.resumeFileUrl,
           resumeUpdatedAt: new Date(),
@@ -280,11 +346,16 @@ publicRouter.post(
           initials,
           email,
           phone: mobileNumber,
-          currentLocation: job.jobLocation || job.location || '',
-          skills: [],
+          currentLocation: parsedProfile.currentLocation || job.jobLocation || job.location || '',
+          totalExperienceYears: parsedProfile.totalExperienceYears || 0,
+          currentTitle: parsedProfile.currentTitle || '',
+          currentCompany: parsedProfile.currentCompany || '',
+          education: parsedProfile.education || '',
+          skills: parsedProfile.skills || [],
           source,
           resumeFileName,
           resumeFileUrl,
+          resumeSummary: parsedProfile.resumeSummary || '',
           resumeUpdatedAt: new Date(),
           tags: ['Career Website', brand?.name || 'TeaMax Cafe'].filter(Boolean),
         },
@@ -307,6 +378,8 @@ publicRouter.post(
         sourceWebsiteName: brand?.name || body.brand || 'TeaMax Cafe',
         stage: 'Applied',
         status: 'Applied',
+        screeningScore: aiEvaluation ? aiEvaluation.matchScore : null,
+        screeningAnalysis: aiEvaluation || undefined,
         assignedAssessmentIds,
         notes: `Applied online via ${source}.`,
         timeline: [

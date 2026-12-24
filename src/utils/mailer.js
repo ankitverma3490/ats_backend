@@ -4,9 +4,9 @@ let cachedTransporter = null;
 
 export function isSmtpConfigured() {
   return Boolean(
-    process.env.SMTP_HOST &&
-      process.env.SMTP_USER &&
-      process.env.SMTP_PASS,
+    process.env.RESEND_API_KEY ||
+      process.env.BREVO_API_KEY ||
+      (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
   );
 }
 
@@ -18,7 +18,9 @@ export function isRealEmail(email) {
 }
 
 function getTransporter() {
-  if (!isSmtpConfigured()) return null;
+  if (!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)) {
+    return null;
+  }
   if (cachedTransporter) return cachedTransporter;
 
   const port = Number(process.env.SMTP_PORT || 465);
@@ -31,6 +33,10 @@ function getTransporter() {
     host: process.env.SMTP_HOST,
     port,
     secure,
+    family: 4,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
       user: process.env.SMTP_USER,
       pass: process.env.SMTP_PASS,
@@ -81,9 +87,70 @@ export async function sendEmail({ to, subject, text, html }) {
   if (!isRealEmail(to)) {
     return { sent: false, skipped: true, error: 'Invalid or placeholder recipient email.' };
   }
+
+  const recipient = String(to).trim();
+
+  // 1. Prefer Resend HTTP API (HTTPS port 443 — never blocked on Railway)
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const from =
+        process.env.RESEND_FROM ||
+        process.env.SMTP_FROM ||
+        'Ashoka Group HR <onboarding@resend.dev>';
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ from, to: [recipient], subject, text, html }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || `Resend error (${res.status})`);
+      }
+      return { sent: true, messageId: data.id, provider: 'resend' };
+    } catch (err) {
+      console.error(`Resend email failed for ${recipient}:`, err.message);
+      return { sent: false, error: err.message, provider: 'resend' };
+    }
+  }
+
+  // 2. Or Brevo HTTP API (HTTPS port 443 — free 300 emails/day, works on Railway)
+  if (process.env.BREVO_API_KEY) {
+    try {
+      const senderEmail =
+        process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || 'hr@ashokagroup.com';
+      const senderName = process.env.BREVO_SENDER_NAME || 'Ashoka Group HR';
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': process.env.BREVO_API_KEY.trim(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: senderName, email: senderEmail },
+          to: [{ email: recipient }],
+          subject,
+          textContent: text,
+          htmlContent: html,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || `Brevo error (${res.status})`);
+      }
+      return { sent: true, messageId: data.messageId, provider: 'brevo' };
+    } catch (err) {
+      console.error(`Brevo email failed for ${recipient}:`, err.message);
+      return { sent: false, error: err.message, provider: 'brevo' };
+    }
+  }
+
+  // 3. Fallback to SMTP (Nodemailer)
   const transporter = getTransporter();
   if (!transporter) {
-    return { sent: false, skipped: true, error: 'SMTP is not configured.' };
+    return { sent: false, skipped: true, error: 'Email provider is not configured.' };
   }
 
   try {
@@ -91,15 +158,15 @@ export async function sendEmail({ to, subject, text, html }) {
       process.env.SMTP_FROM || `Ashoka Group HR <${process.env.SMTP_USER}>`;
     const info = await transporter.sendMail({
       from,
-      to: String(to).trim(),
+      to: recipient,
       subject,
       text,
       html,
     });
-    return { sent: true, messageId: info.messageId };
+    return { sent: true, messageId: info.messageId, provider: 'smtp' };
   } catch (err) {
-    console.error(`Failed to send email to ${to}:`, err.message);
-    return { sent: false, error: err.message };
+    console.error(`Failed to send email to ${recipient}:`, err.message);
+    return { sent: false, error: err.message, provider: 'smtp' };
   }
 }
 

@@ -228,6 +228,7 @@ model Application {
   updatedAt             DateTime  @updatedAt
   assignedRecruiterId   String    @default("")
   screeningScore        Float?
+  screeningAnalysis     Json?
   interviewDate         DateTime?
   interviewDetails      Json?
   assignedAssessmentIds String[]

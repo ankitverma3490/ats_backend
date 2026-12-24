@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { prisma } from '../config/prisma.js';
 import { requireAuth, sanitizeUser, signAuthToken } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { sendEmail } from '../utils/mailer.js';
 import {
   getDefaultAtsPermissionsForRole,
   getInitials,
@@ -210,15 +211,54 @@ authRouter.post(
         where: { id: user.id },
         data: { resetToken, resetTokenExpiry },
       });
+
+      const originHeader = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+      const fallbackClient = (process.env.CLIENT_URL || 'http://localhost:5173')
+        .split(',')[0]
+        .trim()
+        .replace(/\/+$/, '');
+      const baseUrl = originHeader || fallbackClient;
+      const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(email)}`;
+
+      const mailRes = await sendEmail({
+        to: email,
+        subject: 'Reset Your Password — Ashoka Group ATS',
+        text: `Hi ${user.fullName || 'Team Member'},\n\nWe received a request to reset your Ashoka Group ATS password.\n\nReset Link (valid for 1 hour):\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.\n\nRegards,\nAshoka Group HR`,
+        html: `
+          <div style="font-family:Arial,Helvetica,sans-serif;background:#F4F7F6;padding:24px;color:#172B40;">
+            <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #E2E8F0;">
+              <div style="background:#172B40;color:#ffffff;padding:18px 24px;">
+                <div style="font-size:12px;letter-spacing:0.6px;text-transform:uppercase;color:#A7F3D0;">Ashoka Group ATS</div>
+                <h2 style="margin:6px 0 0;font-size:18px;">Password Reset Request</h2>
+              </div>
+              <div style="padding:24px;font-size:14px;line-height:1.6;">
+                <p>Hi <strong>${user.fullName || 'Team Member'}</strong>,</p>
+                <p>Click the button below to reset your password. This link is valid for <strong>1 hour</strong>.</p>
+                <p style="margin:22px 0;">
+                  <a href="${resetUrl}" style="display:inline-block;background:#236B57;color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;">
+                    Reset Password
+                  </a>
+                </p>
+                <p style="font-size:12px;color:#64748B;word-break:break-all;">Or copy this link: ${resetUrl}</p>
+              </div>
+            </div>
+          </div>
+        `,
+      });
+
       return res.json({
         success: true,
-        message: 'Password reset instructions have been generated.',
-        resetToken: process.env.NODE_ENV !== 'production' ? resetToken : undefined,
+        emailSent: Boolean(mailRes.sent),
+        message: mailRes.sent
+          ? 'Password reset link has been sent to your email address.'
+          : 'Password reset link prepared. Use the button below to reset your password.',
+        resetToken: !mailRes.sent || process.env.NODE_ENV !== 'production' ? resetToken : undefined,
       });
     }
 
     return res.json({
       success: true,
+      emailSent: false,
       message: 'If an account matches this email, password reset instructions have been sent.',
     });
   }),
