@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { Router } from 'express';
 import { prisma } from '../config/prisma.js';
 import { requireAuth, requireSuperAdmin, sanitizeUser } from '../middleware/auth.js';
@@ -10,6 +11,7 @@ import {
   getRoleLabel,
   summarizeAtsModulePermissions,
 } from '../utils/helpers.js';
+import { sendNewUserWelcomeEmail } from '../utils/mailer.js';
 
 export const masterRouter = Router();
 
@@ -300,7 +302,9 @@ masterRouter.post(
         : ['ashoka-internal'];
     const atsPermissions = payload.atsPermissions || getDefaultAtsPermissionsForRole(role);
     const count = await prisma.user.count();
-    const defaultPasswordHash = await bcrypt.hash(payload.password || 'Ashoka@123', 10);
+    const generatedSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const temporaryPassword = String(payload.password || '').trim() || `Ashoka@${generatedSuffix}`;
+    const defaultPasswordHash = await bcrypt.hash(temporaryPassword, 10);
 
     const created = await prisma.user.create({
       data: {
@@ -320,25 +324,50 @@ masterRouter.post(
         assignedProject: 'ATS',
         workspaceIds,
         defaultWorkspaceId: workspaceIds[0],
-        defaultRoute: role === 'super_admin' ? '/master/dashboard' : '/ats/dashboard',
+        defaultRoute:
+          String(role).toUpperCase() === 'SUPER_ADMIN' ? '/master/dashboard' : '/ats/dashboard',
         atsPermissions,
         modulePermissions: {
           ats: summarizeAtsModulePermissions(atsPermissions),
         },
-        status: 'Invited',
+        status: 'Active',
         avatarBg: AVATAR_COLORS[count % AVATAR_COLORS.length],
       },
     });
 
+    const originHeader = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+    const fallbackClient = (
+      process.env.ATS_APP_URL ||
+      process.env.CLIENT_URL ||
+      'http://localhost:5173'
+    )
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
+    const loginUrl = `${originHeader || fallbackClient}/login`;
+
+    const mailResult = await sendNewUserWelcomeEmail({
+      fullName: created.fullName,
+      email: created.email,
+      roleLabel: created.roleLabel,
+      temporaryPassword,
+      loginUrl,
+      invitedBy: req.user?.fullName || 'Super Admin',
+    });
+
     const employee = sanitizeUser(created);
     const activity = await appendMasterActivity(req.user, {
-      action: 'ATS employee invited',
+      action: 'ATS employee created',
       category: 'Employee',
-      description: `Invited ${employee.fullName} (${employee.email}) to ATS as ${employee.roleLabel}.`,
+      description: `Created ${employee.fullName} (${employee.email}) as ${employee.roleLabel}.${mailResult.sent ? ' Welcome email with temporary password sent.' : ''}`,
       targetName: employee.fullName,
     });
 
-    res.status(201).json({ employee, activity });
+    res.status(201).json({
+      employee,
+      activity,
+      emailSent: Boolean(mailResult.sent),
+    });
   }),
 );
 

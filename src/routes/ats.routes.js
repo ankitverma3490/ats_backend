@@ -1933,7 +1933,7 @@ atsRouter.post(
   asyncHandler(async (req, res) => {
     if (!isGroqConfigured()) {
       return res.status(503).json({
-        error: 'Groq AI is not configured. Add GROQ_API_KEY to backend .env.',
+        error: 'AI screening service is not configured on the server.',
       });
     }
 
@@ -2022,7 +2022,7 @@ atsRouter.post(
 
     const activity = await appendAtsActivity(
       app.workspaceId,
-      'Groq AI screening completed',
+      'AI screening completed',
       `${app.candidate.fullName} • ${app.job.title} (${evaluation.matchScore}% match)`,
     );
 
@@ -2035,9 +2035,9 @@ atsRouter.post(
   }),
 );
 
-const ATS_PLATFORM_KNOWLEDGE = `You are the official Ashoka Group ATS & Master App AI Assistant (powered by Groq AI).
+const ATS_PLATFORM_KNOWLEDGE = `You are Asha, the official Ashoka Group ATS & Master App AI Assistant.
 Answer user questions clearly, concisely, and step-by-step based on the exact Ashoka Group ATS platform workflows below. If a user asks a general HR/recruiting question (like writing a JD, interview questions, or screening tips), help them practically as well.
-FORMATTING RULE: Use plain, clean text with numbered steps (1., 2., 3.) and simple dashes (-) if needed. Do NOT use Markdown asterisks (**, *) or # headings.
+FORMATTING RULE: Use plain, clean text with numbered steps (1., 2., 3.) and simple dashes (-) if needed. Do NOT use Markdown asterisks (**, *) or # headings. Never mention any third-party AI model or provider name.
 
 PLATFORM KNOWLEDGE BASE (Ashoka Group ATS & Master App):
 1. Workspaces (Ashoka Internal vs External Franchise / Client):
@@ -2056,9 +2056,9 @@ PLATFORM KNOWLEDGE BASE (Ashoka Group ATS & Master App):
    - Click "Preview Resume" anywhere (Candidates, HR Screening, Hiring Pipeline) to view or download the actual uploaded resume.
    - Duplicate candidates in a workspace are flagged automatically and can be merged via "Review Duplicates".
 
-4. HR Screening & Groq AI Analysis:
+4. HR Screening & AI Analysis:
    - Go to Recruitment > HR Screening (or Candidates Hub).
-   - Select a candidate application and click "Run Groq AI Analysis" to get a live match score, relevant/missing skills, role mismatch warning, alternative open jobs, AI summary, and 3 suggested interview questions.
+   - Select a candidate application and click "Run AI Analysis" to get a live match score, relevant/missing skills, role mismatch warning, alternative open jobs, AI summary, and 3 suggested interview questions.
    - HR makes the final decision: Shortlist, Reject, or Move Application to an alternative job.
 
 5. Hiring Pipeline & Selection:
@@ -2100,7 +2100,7 @@ atsRouter.post(
   asyncHandler(async (req, res) => {
     if (!isGroqConfigured()) {
       return res.status(503).json({
-        error: 'Groq AI is not configured. Add GROQ_API_KEY to backend .env.',
+        error: 'AI screening service is not configured on the server.',
       });
     }
 
@@ -2126,6 +2126,6 @@ atsRouter.post(
       maxTokens: 700,
     });
 
-    res.json({ reply, poweredBy: 'Groq AI' });
+    res.json({ reply, poweredBy: 'Ashoka AI' });
   }),
 );

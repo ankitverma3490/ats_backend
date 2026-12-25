@@ -258,6 +258,38 @@ export async function sendInterviewInviteToInterviewer({
   return sendEmail({ to: interviewerEmail, subject, text, html });
 }
 
+export async function sendNewUserWelcomeEmail({
+  fullName,
+  email,
+  roleLabel,
+  temporaryPassword,
+  loginUrl,
+  invitedBy = 'Super Admin',
+}) {
+  const subject = `Welcome to Ashoka Group ATS — Your Login Credentials`;
+  const text = `Hi ${fullName},\n\nAn account has been created for you on Ashoka Group ATS by ${invitedBy}.\n\nRole: ${roleLabel}\nLogin URL: ${loginUrl}\nEmail: ${email}\nTemporary Password: ${temporaryPassword}\n\nPlease sign in using the link above and update your password.\n\nWarm regards,\nAshoka Group HR Team`;
+  const html = wrapEmailLayout(
+    'Welcome to Ashoka Group ATS',
+    `
+      <p>Hi <strong>${escapeHtml(fullName)}</strong>,</p>
+      <p>Your account on <strong>Ashoka Group ATS</strong> has been created by <strong>${escapeHtml(invitedBy)}</strong> with the role <strong>${escapeHtml(roleLabel)}</strong>.</p>
+      <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:14px 16px;margin:16px 0;">
+        <div style="margin-bottom:6px;"><strong>Login Email:</strong> ${escapeHtml(email)}</div>
+        <div><strong>Temporary Password:</strong> <code style="background:#ffffff;padding:2px 8px;border-radius:4px;border:1px solid #CBD5E1;font-size:14px;font-weight:700;color:#172B40;">${escapeHtml(temporaryPassword)}</code></div>
+      </div>
+      <p style="margin:20px 0;">
+        <a href="${escapeHtml(loginUrl)}" style="display:inline-block;background:#236B57;color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;">
+          Sign In to Ashoka Group ATS
+        </a>
+      </p>
+      <p style="font-size:12.5px;color:#64748B;">Direct link: ${formatLinkHtml(loginUrl)}</p>
+      <p style="font-size:12.5px;color:#64748B;">For security, please change your temporary password after signing in (you can use "Forgot password?" on the login screen anytime).</p>
+      <p style="margin-top:18px;">Warm regards,<br/><strong>Ashoka Group HR Team</strong></p>
+    `,
+  );
+  return sendEmail({ to: email, subject, text, html });
+}
+
 export async function verifySmtpConnection() {
   const transporter = getTransporter();
   if (!transporter) {

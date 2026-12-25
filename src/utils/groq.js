@@ -220,7 +220,7 @@ Return ONLY valid JSON with this exact schema:
     alternativeJobs: Array.isArray(parsed.alternativeJobs) ? parsed.alternativeJobs : [],
     parsedProfile,
     resumeParsed: Boolean(resumeText && resumeText.length > 30),
-    poweredBy: 'Groq AI',
+    poweredBy: 'Ashoka AI',
     analyzedAt: new Date().toISOString(),
   };
 }
